@@ -235,6 +235,21 @@ def _to_release(item: dict[str, Any]) -> DiscogsRelease:
     )
 
 
+def _genre(release: dict[str, Any]) -> str | None:
+    """Genre de l'album : le premier style Discogs, sinon le genre.
+
+    Les « genres » Discogs sont très larges : tout le metal y est classé
+    « Rock ». Les « styles » portent le genre précis (« Black Metal »…).
+    """
+    for key in ('styles', 'genres'):
+        values = release.get(key)
+        if isinstance(values, list):
+            for value in values:
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return None
+
+
 def _first(value: Any) -> str | None:
     if isinstance(value, list):
         return str(value[0]) if value else None
@@ -305,7 +320,7 @@ def build_disc_info(release: dict[str, Any], *,
         album=str(release.get('title') or 'Album inconnu'),
         tracks=tracks,
         year=_parse_year(release.get('year')),
-        genre=_first(release.get('genres')),
+        genre=_genre(release),
         label=label,
         barcode=_extract_barcode(release),
         discogs_release_id=int(release.get('id')) if release.get('id') else None,
