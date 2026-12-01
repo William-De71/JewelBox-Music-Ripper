@@ -475,6 +475,18 @@ class TestDonneesMalformees:
     def test_genres_vides(self):
         assert build_disc_info(dict(NEVERMIND, genres=[])).genre is None
 
+    def test_style_prefere_au_genre(self):
+        # Discogs classe tout le metal en genre « Rock ».
+        release = dict(NEVERMIND, styles=['Black Metal', 'Doom Metal'])
+        assert build_disc_info(release).genre == 'Black Metal'
+
+    def test_genre_si_aucun_style(self):
+        assert build_disc_info(dict(NEVERMIND, styles=[])).genre == 'Rock'
+
+    def test_style_vide_ignore(self):
+        release = dict(NEVERMIND, styles=['', ' Grunge '])
+        assert build_disc_info(release).genre == 'Grunge'
+
     def test_release_sans_identifiant(self):
         release = dict(NEVERMIND)
         release.pop('id')
