@@ -3,8 +3,8 @@
 Déroulé d'une exécution :
 
   1. lire le Disc ID du CD inséré ;
-  2. interroger MusicBrainz, faire choisir l'édition — à défaut, chercher sur
-     Discogs, puis en dernier recours saisir à la main ;
+  2. interroger MusicBrainz, faire choisir l'édition — à défaut, ou si aucune
+     ne convient, chercher sur Discogs ou saisir à la main ;
   3. vérifier la présence de l'album dans la collection JewelBox ;
      - absent  → proposer de le créer via l'API ;
      - présent et « souhaité » → proposer de le marquer possédé ;
@@ -45,6 +45,10 @@ from .ripper import MissingToolError, RipError, eject, resolve_encoder
 from .watch import watch
 
 BAR_WIDTH = 20
+
+# Réponses acceptées en plus des numéros au choix de l'édition.
+CHOICE_DISCOGS = 'a'
+CHOICE_MANUAL = 'm'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -269,10 +273,23 @@ def _choose_disc(candidates: list[ReleaseCandidate], disc_id: str,
             chosen = candidates[0]
             _info(f'Sélection automatique : {chosen.summary()}')
         else:
-            choice = _ask_index('Quelle édition ?', len(candidates))
-            if choice is None:
-                return None
-            chosen = candidates[choice]
+            # Une recherche ou une saisie abandonnée ramène au choix : seule la
+            # touche Entrée, à cette question, annule l'extraction.
+            while True:
+                choice = _ask_edition(len(candidates))
+                if choice is None:
+                    return None
+                if isinstance(choice, int):
+                    chosen = candidates[choice]
+                    break
+
+                if choice == CHOICE_DISCOGS:
+                    disc = _discogs_fallback(track_count, config, api,
+                                             from_menu=True)
+                else:
+                    disc = _manual_disc(track_count)
+                if disc is not None:
+                    return disc
 
     disc = build_disc_info(chosen, disc_id=disc_id)
 
@@ -326,8 +343,12 @@ def _discogs_credentials(config: Config | None,
 
 
 def _discogs_fallback(track_count: int, config: Config | None,
-                      api: JewelBoxApi | None = None) -> DiscInfo | None:
-    """Cherche le disque sur Discogs. Renvoie None pour passer au manuel.
+                      api: JewelBoxApi | None = None, *,
+                      from_menu: bool = False) -> DiscInfo | None:
+    """Cherche le disque sur Discogs. Renvoie None si rien n'est retenu.
+
+    `from_menu` : la recherche vient d'être demandée depuis le choix de
+    l'édition, inutile de la faire confirmer ; un abandon y ramène.
 
     Discogs n'indexe pas les Disc ID : impossible de retrouver le disque
     automatiquement, la recherche part donc de termes saisis à la main. On y
@@ -342,7 +363,8 @@ def _discogs_fallback(track_count: int, config: Config | None,
               '(ou la variable DISCOGS_TOKEN).')
         return None
 
-    if not _confirm('Chercher sur Discogs ?', default=True, assume_yes=False):
+    if not from_menu and not _confirm('Chercher sur Discogs ?', default=True,
+                                      assume_yes=False):
         return None
 
     try:
@@ -351,7 +373,8 @@ def _discogs_fallback(track_count: int, config: Config | None,
         _warn(str(exc))
         return None
 
-    print('\nRecherche Discogs (Entrée pour passer à la saisie manuelle) :')
+    skip = 'revenir au choix' if from_menu else 'passer à la saisie manuelle'
+    print(f'\nRecherche Discogs (Entrée pour {skip}) :')
     artist = _prompt('  Artiste : ')
     album = _prompt('  Album   : ')
 
@@ -747,6 +770,31 @@ def _ask_index(question: str, count: int) -> int | None:
         if answer.isdigit() and 1 <= int(answer) <= count:
             return int(answer) - 1
         _warn(f'Réponse invalide : saisis un nombre entre 1 et {count}.')
+    return None
+
+
+def _ask_edition(count: int) -> int | str | None:
+    """Fait choisir l'édition, ou une autre façon d'identifier le disque.
+
+    Renvoie l'index 0-based, CHOICE_DISCOGS, CHOICE_MANUAL, ou None.
+    """
+    if not sys.stdin.isatty():
+        return 0
+
+    print(f'   {CHOICE_DISCOGS}. Aucune : chercher sur Discogs')
+    print(f'   {CHOICE_MANUAL}. Aucune : saisir à la main')
+    choices = f'1-{count}, {CHOICE_DISCOGS}, {CHOICE_MANUAL}'
+    for _ in range(3):
+        answer = _prompt(
+            f'Quelle édition ? [{choices}, Entrée pour annuler] ').lower()
+        if not answer:
+            return None
+        if answer in (CHOICE_DISCOGS, CHOICE_MANUAL):
+            return answer
+        if answer.isdigit() and 1 <= int(answer) <= count:
+            return int(answer) - 1
+        _warn(f'Réponse invalide : saisis un nombre entre 1 et {count}, '
+              f'« {CHOICE_DISCOGS} » ou « {CHOICE_MANUAL} ».')
     return None
 
 
